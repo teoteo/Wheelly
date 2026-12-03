@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Matteo Beretta
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+# The lines to_indi.py puts into indilib/indi's test/drivers/CMakeLists.txt -
+# everything from the "# Wheelly filter wheel:" line to the ADD_TEST line,
+# appended, or replaced if already there. Not used by this repository's build.
+#
+# Modelled on test_pegasus_flatmaster_neo, which also runs on macOS: the
+# driver's source compiled into the test, linked to indidriver and util
+# (openpty). The driver's folder and its configured header (wheelly_config.h,
+# made by the driver's own block in drivers/filter_wheel/) are added to the
+# include path, since the driver lives in a subfolder.
+
+# Wheelly filter wheel: unsolicited events reach the log at most once a minute per kind, and a verdict is said with its own error (fake Wheelly on a pty).
+ADD_EXECUTABLE(test_wheelly
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../drivers/filter_wheel/wheelly/wheelly.cpp"
+    test_wheelly.cpp
+)
+TARGET_INCLUDE_DIRECTORIES(test_wheelly PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../drivers/filter_wheel/wheelly"
+    "${CMAKE_BINARY_DIR}/drivers/filter_wheel/wheelly"
+)
+TARGET_LINK_LIBRARIES(test_wheelly
+    indidriver
+    util
+    ${GTEST_BOTH_LIBRARIES}
+    ${CMAKE_THREAD_LIBS_INIT}
+)
+ADD_TEST(test_wheelly test_wheelly)

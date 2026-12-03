@@ -540,6 +540,7 @@ void Wheel::start_leg()
     // A move re-arms the watch: during it and right after, a large error is
     // the move and not a drift.
     m_drift_out = false;
+    m_drift_back_run = false;
     m_drift_to_report = false;
     m_motion = Motion::MOVING;
     m_mechanics.move(steps);
@@ -811,18 +812,32 @@ void Wheel::watch_drift()
     const float amount = deviation < 0 ? -deviation : deviation;
 
     if (amount > m_warn_tolerance) {
-        // Once per episode. The value is updated anyway, so what is sent is the
-        // one from the moment it went out.
+        // Once per episode: what is sent is the deviation from the moment it
+        // went out.
+        m_drift_back_run = false;
         if (!m_drift_out) {
             m_drift_out = true;
             m_drift_to_report = true;
             m_drift_deviation = deviation;
         }
-    } else {
-        // Back in: it re-arms. A wheel oscillating around the threshold would
-        // report at every crossing, and rightly so: they are distinct episodes,
-        // and whoever reads the log must see that it goes on.
-        m_drift_out = false;
+    } else if (m_drift_out) {
+        // The episode ends only with the error back within the GOOD tolerance
+        // without a break for DRIFT_REARM_MS (wheel.h). Re-arming at the first
+        // reading under the warn tolerance - the rule this replaced - made a
+        // wheel resting on the threshold, its reading jittering by one AS5600
+        // step across it, report a new episode at almost every sample: tens
+        // of events a second, which froze the client logging them. Between
+        // good and warn the episode stays open whatever the time.
+        if (amount > m_good_tolerance) {
+            m_drift_back_run = false;
+        } else {
+            const uint32_t now = m_mechanics.milliseconds();
+            if (!m_drift_back_run) { m_drift_back_run = true; m_drift_back_since = now; }
+            if ((uint32_t)(now - m_drift_back_since) >= DRIFT_REARM_MS) {
+                m_drift_out = false;
+                m_drift_back_run = false;
+            }
+        }
     }
 }
 

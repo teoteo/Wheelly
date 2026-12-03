@@ -1416,6 +1416,64 @@ def test_stuck():
     r.close()
 
 
+def test_drift_on_the_threshold():
+    """The simulator's copy of the drift hysteresis, driven in-process.
+
+    A wheel resting ON the warn tolerance, its reading jittering by one AS5600
+    step (0.74 / 0.83 / 0.92 with warn at 0.80), sent the drift event at almost
+    every sample when one reading back inside re-armed the watch: tens a
+    second, and the client logging them froze. The firmware's side of this is
+    test_alarms.cpp, with fake time; here the same sequence runs on the
+    simulator's _watch_drift() with a fake clock, since the dialogue over the
+    line cannot place a wheel 0.83 degrees off. Only for the simulator: the
+    bench is the firmware, already covered there.
+    """
+    if not IS_PYTHON:
+        return
+    print("fault: the wheel rests on the threshold, its reading jittering")
+    import re
+    import wheelly_sim as S
+    header = (HERE.parent / "wheelly" / "wheel.h").read_text(encoding="utf-8")
+    m = re.search(r"DRIFT_REARM_MS\s*=\s*(\d+)\s*;", header)
+    ok(m is not None and int(m.group(1)) == round(S.DRIFT_REARM_S * 1000),
+       "the simulator's DRIFT_REARM_S is wheel.h's DRIFT_REARM_MS",
+       m.group(0) if m else "not found in wheel.h")
+
+    w = S.Wheel(S.parse_options([]))
+    w.outcome = P.EV_ARRIVED
+    w.target = w.angles[1]
+    lsb = 360.0 / 4096.0
+    clock = [0.0]
+
+    def rest(offset, seconds):
+        """At rest `offset` degrees off, read every 5 ms, jittering by one step."""
+        for i in range(int(seconds / 0.005)):
+            clock[0] += 0.005
+            w.angle = S.normalise(w.target + offset + lsb * ((i % 3) - 1))
+            w._watch_drift(clock[0])
+
+    def drifts():
+        return sum(1 for e in w.events if e.split()[1] == P.EV_DRIFT)
+
+    rest(0.0, 2.0)
+    ok(drifts() == 0, "on the slot: no drift", str(w.events))
+    rest(0.83, 10.0)
+    ok(drifts() == 1, "jittering across the warn tolerance: ONE event, not one per crossing",
+       f"{drifts()} events")
+    rest(0.50, 5.0)
+    rest(0.83, 2.0)
+    ok(drifts() == 1, "back between good and warn, however long, the episode stays open",
+       f"{drifts()} events")
+    rest(0.0, S.DRIFT_REARM_S / 2)
+    rest(0.83, 2.0)
+    ok(drifts() == 1, "half the re-arm time back on the slot does not end the episode",
+       f"{drifts()} events")
+    rest(0.0, S.DRIFT_REARM_S + 0.1)
+    rest(0.83, 2.0)
+    ok(drifts() == 2, "back on the slot without a break for the re-arm time: a new episode",
+       f"{drifts()} events")
+
+
 def test_silent_sensor():
     print("fault: the wheel moves by itself at rest")
     # A wheel that drifts at rest. It is the case in which holding at rest is
@@ -1452,6 +1510,8 @@ def test_silent_sensor():
     ok(r.wait_event(P.EV_DRIFT, 2.0) is None,
        "a wheel at rest reports no drift", str(r.events))
     r.close()
+
+    test_drift_on_the_threshold()
 
     print("fault: the sensor does not respond")
     r = Wheel("--sensor-silent")

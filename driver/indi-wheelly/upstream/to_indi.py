@@ -21,7 +21,12 @@ What it does, in INDI_TREE:
                                       appended, or replaced if already there;
   - drivers.xml                       the entry of drivers-xml-entry.xml, at
                                       the end of the Filter Wheels group, or
-                                      replaced if already there.
+                                      replaced if already there;
+  - test/drivers/test_wheelly.cpp     the driver's regression test (INDI asks
+                                      for one with every fix), and its block
+                                      of CMakeLists-indi-test.txt in
+                                      test/drivers/CMakeLists.txt, appended
+                                      or replaced.
 
 With --docs, in DRIVERS_DOCS_TREE (INDI's maintainers keep driver pages
 there, not in INDI's tree - asked on the first pull request):
@@ -58,6 +63,11 @@ DRIVER_FILES = [
 ]
 
 BANNER = "# ############### Wheelly Filter Wheel ################"
+# The test's block in test/drivers/CMakeLists.txt, which has no banners: it
+# runs from this line to the end of the ADD_TEST line.
+TEST_FILE = "test_wheelly.cpp"
+TEST_START = "# Wheelly filter wheel:"
+TEST_END = "ADD_TEST(test_wheelly test_wheelly)"
 GROUP = '<devGroup group="Filter Wheels">'
 
 
@@ -118,6 +128,41 @@ def put_cmake(path, block):
         nxt = text.find("\n# ###############", start + len(BANNER))
         end = len(text) if nxt < 0 else nxt + 1
         text = text[:start] + block + ("\n" if nxt >= 0 else "") + text[end:]
+        how = "replaced"
+    else:
+        text = text.rstrip("\n") + "\n\n" + block
+        how = "appended"
+    path.write_text(text, encoding="utf-8")
+    return how
+
+
+def _test_span(text):
+    """Where the test's block is in `text`: from TEST_START at the start of a
+    line (the comments of CMakeLists-indi-test.txt quote it too) to the end
+    of the TEST_END line. None if it is not there."""
+    m = re.search("^" + re.escape(TEST_START), text, re.M)
+    if m is None:
+        return None
+    end = text.index(TEST_END, m.start()) + len(TEST_END)
+    if text[end:end + 1] == "\n":
+        end += 1
+    return m.start(), end
+
+
+def test_block():
+    """The test's block of CMakeLists-indi-test.txt, TEST_START to TEST_END."""
+    text = (HERE / "CMakeLists-indi-test.txt").read_text(encoding="utf-8")
+    span = _test_span(text)
+    if span is None:
+        sys.exit("CMakeLists-indi-test.txt: the test's block was not found")
+    return text[span[0]:span[1]].rstrip("\n") + "\n"
+
+
+def put_test_cmake(path, block):
+    text = path.read_text(encoding="utf-8")
+    span = _test_span(text)
+    if span is not None:
+        text = text[:span[0]] + block + text[span[1]:]
         how = "replaced"
     else:
         text = text.rstrip("\n") + "\n\n" + block
@@ -200,14 +245,23 @@ def main():
     if target.exists():
         shutil.rmtree(target)
     target.mkdir()
+    # shutil.copy, not copy2: copy2 keeps the source's modification time, and
+    # a file put back older than the object already built from it is not
+    # rebuilt by an incremental build of INDI's tree - a driver restored over
+    # a changed one went on running the changed one.
     for name in DRIVER_FILES:
-        shutil.copy2(DRIVER / name, target / name)
+        shutil.copy(DRIVER / name, target / name)
     print(f"drivers/filter_wheel/wheelly/: {len(DRIVER_FILES)} files")
 
     how = put_cmake(wheels / "CMakeLists.txt", cmake_block(major, minor))
     print(f"drivers/filter_wheel/CMakeLists.txt: block {how}")
     how = put_xml(tree / "drivers.xml", xml_entry(major, minor))
     print(f"drivers.xml: entry {how}, version {major}.{minor}")
+
+    tests = tree / "test" / "drivers"
+    shutil.copy(HERE / TEST_FILE, tests / TEST_FILE)
+    how = put_test_cmake(tests / "CMakeLists.txt", test_block())
+    print(f"test/drivers/{TEST_FILE}, test/drivers/CMakeLists.txt: block {how}")
 
 
 if __name__ == "__main__":

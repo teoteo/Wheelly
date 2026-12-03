@@ -36,7 +36,7 @@
 
 using namespace wheelly;
 
-static const char FW_VERSION[] = "0.1.0";
+static const char FW_VERSION[] = "0.1.2";
 
 // The output: the lines go onto USB. It is the only piece of transport in the
 // firmware, and it is three lines, because the dialog does not know what a

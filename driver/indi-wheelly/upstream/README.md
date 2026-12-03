@@ -4,7 +4,8 @@
 # Proposing the driver to INDI
 
 What is ready, and what is left, for proposing `indi_wheelly_wheel` for inclusion in INDI
-itself. Everything below was checked against **indilib/indi master `4661ccd`**.
+itself. The first proposal was checked against **indilib/indi master `4661ccd`**; the tests
+and the code style against master `ac03943`.
 
 **The copy in INDI is produced, never edited there**:
 
@@ -12,8 +13,9 @@ itself. Everything below was checked against **indilib/indi master `4661ccd`**.
 python3 driver/indi-wheelly/upstream/to_indi.py PATH/TO/indi
 ```
 
-puts the driver's files, the CMake block and the `drivers.xml` entry (with the version
-read from this folder's `CMakeLists.txt`) into a checkout of indilib/indi, and
+puts the driver's files, the CMake block, the `drivers.xml` entry (with the version
+read from this folder's `CMakeLists.txt`) and the driver's regression test into a checkout
+of indilib/indi, and
 `to_indi.py --docs PATH/TO/drivers-docs` puts the driver's page into a checkout of
 [indilib/drivers-docs](https://github.com/indilib/drivers-docs). Run again on the same tree it replaces what it put there, so the same
 command serves every later pull request.
@@ -37,6 +39,10 @@ Into `drivers/filter_wheel/wheelly/` of INDI's tree (the list is `DRIVER_FILES` 
 | `wheelly.cpp`, `wheelly.h` | the driver |
 | `wheelly_protocol.h` | the protocol, byte for byte `firmware/wheelly/wheelly_protocol.h` |
 | `wheelly_config.h.cmake` | version and device name |
+
+Into `test/drivers/` of INDI's tree: [`test_wheelly.cpp`](test_wheelly.cpp), and its block of
+[`CMakeLists-indi-test.txt`](CMakeLists-indi-test.txt) in that folder's `CMakeLists.txt`
+(below, "Tests").
 
 Not copied: this folder's own
 `CMakeLists.txt` and `indi_wheelly.xml.cmake` (INDI builds and lists the driver its own
@@ -78,6 +84,42 @@ of INDI's, not ours: on a glibc as recent as Arch's, INDI's `configure` stops at
 compiling with optimization` warning inside CMake's own test programs. Passing
 `-DCMAKE_C_FLAGS=-O2 -DCMAKE_CXX_FLAGS=-O2` gets past it.
 
+## Tests
+
+INDI's `AGENTS.md` asks every bug fix for a GoogleTest regression test in `test/drivers/`
+that **fails before the fix and passes after**, run both ways, and every behaviour change for
+a version bump, in `setVersion` and `drivers.xml` together (here: `WHEELLY_VERSION_MINOR` in
+this folder's `CMakeLists.txt`, from which both are made).
+
+[`test_wheelly.cpp`](test_wheelly.cpp) follows INDI's own driver tests
+(`test_pegasus_flatmaster_neo.cpp`): the driver's source compiled into the test, a fake
+Wheelly on a pseudo terminal answering with the firmware's replies (copied from the firmware
+compiled for a PC), what the driver publishes captured from stdout. It floods the driver
+with events (one message per kind must come out), and ends two filter changes whose verdict
+and next reading lie either side of the good tolerance (the message must say the verdict's
+error). Two lessons from writing it:
+
+- the fake writes a line only while the pty's input queue holds less than 256 bytes. A
+  pseudo terminal holds about a kilobyte, and macOS **drops** input beyond that without an
+  error: a flood written at once made the test depend on timing;
+- `to_indi.py` copies with `shutil.copy`, not `copy2`. `copy2` keeps the source's
+  modification time, so a driver put back over a changed one was older than the object built
+  from the changed one, and ninja did not rebuild it: the test went on running the changed
+  driver.
+
+On the Mac, INDI builds with the dependencies its README lists, from Homebrew (plus
+`googletest`):
+
+```sh
+cmake -B build-test -G Ninja -DCMAKE_BUILD_TYPE=Debug -DINDI_BUILD_UNITTESTS=ON
+ninja -C build-test -j8 test_wheelly indi_wheelly_wheel indiserver
+build-test/test/drivers/test_wheelly
+```
+
+and `driver_bench.py` then runs on the Mac too, with that `indiserver` on the `PATH` and the
+driver built there as its argument (indiserver on macOS has no `-u`: the bench passes it on
+Linux only).
+
 ## Code style
 
 INDI formats C++ with Artistic Style, and its CI (`.github/workflows/linux-codestyle.yml`,
@@ -90,12 +132,14 @@ astyle --style=allman --align-reference=name --indent-switches --indent-modifier
        --max-code-length=124
 ```
 
-The driver's sources and both copies of the protocol header are in that style
-(astyle 3.6.18, `brew install astyle`), and `firmware/test/test_driver_standalone.py`
-fails when a whole file is not: INDI's script only looks at the lines a pull request
-changes, so a file can drift here unnoticed. Do not trust INDI's script on the Mac:
-its regex `(.*?)` is not accepted by macOS's bash 3.2, and it then passes every file
-without looking at it.
+INDI now pins the astyle version in `.astyle-version` (**3.6.9**), and its script refuses
+another one: run it as `scripts/check-codestyle.sh FILE upstream/master` with a bash from
+Homebrew (macOS's bash 3.2 rejected an older version of the script's regex and passed every
+file unseen) and `uv` installed, which fetches the pinned astyle by itself. The driver's
+sources, both copies of the protocol header and `test_wheelly.cpp` are unchanged by both
+3.6.9 and Homebrew's 3.6.18, and `firmware/test/test_driver_standalone.py` fails when a
+whole file is not in the style: INDI's script only looks at the lines a pull request
+changes, so a file can drift here unnoticed.
 
 ## Language
 
@@ -140,7 +184,7 @@ purpose and links the full panel guide.
 
 ## Still to do
 
-- Pull requests opened: indilib/indi#2499 (driver) and indilib/drivers-docs#42 (page). Whether Core or 3rd-party is asked in its
+- Pull requests merged: indilib/indi#2499 (driver) and indilib/drivers-docs#42 (page). Whether Core or 3rd-party is asked in its
   description rather than on the forum first, since CONTRIBUTING's rule is plain.
 - After the move, the protocol header in INDI's tree is a third copy the check here
   cannot see: a protocol change means a pull request to INDI too, and INDI's driver

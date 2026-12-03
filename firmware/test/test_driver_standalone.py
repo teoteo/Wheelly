@@ -128,7 +128,9 @@ def main():
         print("  skipped: INDI code style (astyle not installed)")
     else:
         unstyled = []
-        for path in sorted(DRIVER.glob("*.cpp")) + sorted(DRIVER.glob("*.h")):
+        # upstream/ too: its regression test goes into INDI's tree as it is
+        for path in (sorted(DRIVER.glob("*.cpp")) + sorted(DRIVER.glob("*.h"))
+                     + sorted((DRIVER / "upstream").glob("*.cpp"))):
             text = path.read_bytes()
             styled = subprocess.run([astyle, *ASTYLE_OPTIONS], input=text,
                                     capture_output=True, check=True).stdout

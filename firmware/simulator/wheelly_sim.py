@@ -109,6 +109,10 @@ LEARN_CLAMP = 0.15
 #: the next loss is reported only after the magnet has been seen
 # without a break for this long.
 MAGNET_REARM_S = 1.0
+# The hysteresis on a drift at rest, a copy of DRIFT_REARM_MS in wheel.h
+#: an episode ends only after the error has been back within the good
+# tolerance without a break for this long.
+DRIFT_REARM_S = 1.0
 # --magnet-flicker: in the first FLICKER_BURST_S of every FLICKER_CYCLE_S the
 # magnet-detected bit toggles every N ms, then it stays solid. The same
 # pattern as the firmware bench, from the start of the process.
@@ -207,7 +211,8 @@ class Wheel:
         self._good_now = P.FACTORY_GOOD_DEG   # the good tolerance of this positioning
         self._leg_sign = 1
         self.outcome = P.OUTCOME_NONE     # verdict of the last positioning
-        self._drift_out = False           # already out of tolerance right now
+        self._drift_out = False           # an episode is open: already reported
+        self._drift_back_since = None     # within the good tolerance since then
         self._magnet_lost = False         # "! sensor" already sent for this loss
         self._magnet_since = None         # seen without a break since then
         self._born = time.monotonic()     # the flicker's clock
@@ -393,6 +398,7 @@ class Wheel:
         self._boost_next = False
         self.outcome = P.OUTCOME_NONE
         self._drift_out = False
+        self._drift_back_since = None
         self._deadline = now + self.ceiling_ms() / 1000.0
         self._leg_kind = P.KIND_FIRST
         self._start_leg(now)
@@ -618,7 +624,7 @@ class Wheel:
                 # also what the firmware does - wheel.cpp looks at Motion::IDLE
                 # - and the two halves are compared against each other.
                 if self.motion == P.MOTION_IDLE:
-                    self._watch_drift()
+                    self._watch_drift(now)
             self._last_step = now
 
     def _judge(self, now):
@@ -728,24 +734,38 @@ class Wheel:
         self._release(now)
         self._event(P.EV_FAILED, pos, error)
 
-    def _watch_drift(self):
+    def _watch_drift(self, now):
         """Same criterion as wheel.cpp, watch_drift().
 
         The two halves are compared against each other in the tests, so this
-        is not a rough imitation: the threshold, the "once per episode" and the
-        fields of the event must match word for word.
+        is not a rough imitation: the threshold, the "once per episode", its
+        hysteresis and the fields of the event must match word for word. An
+        episode ends only with the error back within the GOOD tolerance for
+        DRIFT_REARM_S without a break (or with a new move): re-arming at the
+        first reading under the warn tolerance let a wheel resting on the
+        threshold, its reading jittering by one sensor step, send tens of
+        events a second.
         """
         if self.outcome == P.OUTCOME_NONE:
             return          # no target yet: there is no such thing as a drift
         deviation = self.residual_error()
-        if abs(deviation) > self.tolerance_warn:
+        amount = abs(deviation)
+        if amount > self.tolerance_warn:
+            self._drift_back_since = None
             if not self._drift_out:
                 self._drift_out = True
                 self.events.append(
                     f"{P.PREFIX_EVENT} {P.EV_DRIFT} "
                     f"{P.F_POS}={self.current_slot()} {P.F_ERR}={deviation:.2f}")
-        else:
-            self._drift_out = False
+        elif self._drift_out:
+            if amount > self.tolerance_good:
+                self._drift_back_since = None
+            else:
+                if self._drift_back_since is None:
+                    self._drift_back_since = now
+                if now - self._drift_back_since >= DRIFT_REARM_S:
+                    self._drift_out = False
+                    self._drift_back_since = None
 
     def _event(self, name, pos, error):
         self.events.append(
@@ -1228,6 +1248,12 @@ class Service:
             if self.o.echo:
                 for x in replies:
                     print(f"  -> {x}", file=sys.stderr)
+            # The events first, as the firmware: its loop sends them before it
+            # reads the next command, so a verdict's event always comes before a
+            # reply that shows the verdict - and the driver takes the verdict's
+            # error from the event. Left in the queue, the event went out after a
+            # `status` already idle, and the driver fell back on that reading.
+            out.extend(self.wheel.collect_events())
             out.extend(replies)
         return out
 

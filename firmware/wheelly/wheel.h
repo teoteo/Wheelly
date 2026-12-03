@@ -60,6 +60,19 @@ inline float steps_per_degree(float ratio)
 // not in wheel.cpp because the LED tests and the simulator use it.
 const uint32_t MAGNET_REARM_MS = 1000;
 
+// A DRIFT IS SAID ONCE PER EPISODE, with the same kind of hysteresis. A wheel
+// that settles just past the warn tolerance sits on it: the AS5600 reading
+// jitters by one step (360/4096 = 0.088 degrees) across the threshold, and
+// when a single reading back inside re-armed the watch, every other sample
+// was a new episode - the event went out 30 to 100 times a second, and the
+// client that turned each into a log line froze under them. Now an episode
+// ends only when the error has been back within the GOOD tolerance (where a
+// verdict would call the wheel arrived) WITHOUT A BREAK for this long, or
+// when a new move starts. The band between good and warn is the hysteresis;
+// the time covers good == warn, which the settings allow. Here and not in
+// wheel.cpp because the tests and the simulator use it.
+const uint32_t DRIFT_REARM_MS = 1000;
+
 enum class Motion { IDLE, MOVING, SETTLING, FAILED };
 // Which way the wheel may turn. SHORTEST is the default. UP or DOWN make
 // every move and every retry turn one way only: born for a wheel with an
@@ -126,10 +139,12 @@ class Wheel
 
         // An event to send, if one is waiting. Reading it consumes it.
         bool event_to_send(Outcome &which, int &slot, float &deviation, int &attempts);
-        // The wheel moved while at rest beyond the alarm tolerance. It is
-        // reported ONCE per episode: while it stays out it is not repeated, and
-        // it re-arms when it comes back in or when a new move starts. Otherwise
-        // a drifting wheel would fill the log ten times a second.
+        // The wheel moved while at rest beyond the alarm (warn) tolerance. It
+        // is reported ONCE per episode: while it stays out it is not repeated,
+        // and it re-arms only when it has been back within the good tolerance
+        // for DRIFT_REARM_MS without a break, or when a new move starts.
+        // Re-arming on the first reading back in flooded the line (see
+        // DRIFT_REARM_MS).
         bool drift_to_report(float &deviation);
         bool sensor_to_report();      // the magnet is no longer seen
         // Lost, and not yet seen again without a break for MAGNET_REARM_MS.
@@ -339,7 +354,9 @@ class Wheel
         DriverCheck m_driver_report {DriverCheck::READY};
         bool  m_driver_to_report {false};
 
-        bool  m_drift_out {false};        // is already out of tolerance now
+        bool  m_drift_out {false};        // an episode is open: already reported
+        bool  m_drift_back_run {false};   // within the good tolerance at every read since...
+        uint32_t m_drift_back_since {0};  // ...this moment
         bool  m_drift_to_report {false};
         float m_drift_deviation {0};
 };

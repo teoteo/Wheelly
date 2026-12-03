@@ -25,7 +25,14 @@ uint32_t clock = 0;
 class FakeMechanics : public Mechanics
 {
     public:
-        float angle() override { return (float)m_angle; }
+        // `wobble` makes the reading step -w, 0, +w around the true angle,
+        // one read after the other: the AS5600 at rest on the edge of one of
+        // its steps (360/4096 degrees), which is what flooded the line.
+        float angle() override
+        {
+            if (wobble == 0.0) return (float)m_angle;
+            return (float)norm(m_angle + wobble * ((m_reads++ % 3) - 1));
+        }
         bool sensor_responds() override { return true; }
         bool magnet_seen() override { return magnet; }
         uint8_t agc() override { return 128; }
@@ -58,12 +65,14 @@ class FakeMechanics : public Mechanics
         float level {0.0f};
         bool jammed {false};
         bool magnet {true};
+        double wobble {0.0};
 
     private:
         static double norm(double g) { double r = std::fmod(g, 360.0); return r < 0 ? r + 360.0 : r; }
         double m_angle {0.0}, m_from {0.0}, m_to {0.0};
         uint32_t m_start {0}, m_duration {0};
         bool m_moving {false};
+        unsigned m_reads {0};
 };
 
 class FakeStorage : public Storage
@@ -80,10 +89,17 @@ class FakeStorage : public Storage
         std::map<std::string, float> m;
 };
 
+// Says nothing, and counts the drift events it was handed.
 class SilentOutput : public Output
 {
     public:
-        void line(const char *) override {}
+        void line(const char *text) override
+        {
+            char drift[32];
+            std::snprintf(drift, sizeof(drift), "%c %s ", PREFIX_EVENT, EV_DRIFT);
+            if (std::strncmp(text, drift, std::strlen(drift)) == 0) drifts++;
+        }
+        int drifts {0};
 };
 
 int failures = 0;
@@ -215,6 +231,47 @@ int main()
         check(n == 4, "and the LED flashes twice every 2 s");
         b.send("go 2");
         check(b.d.alarm() == Alarm::NONE, "sending the wheel somewhere ends it");
+    }
+
+    // --- a wheel resting ON the threshold: one event per episode ---------------
+    // Settled 0.83 degrees off with the warn tolerance at 0.80, the reading
+    // jittering by one AS5600 step: 0.74, 0.83, 0.92. When a single reading
+    // back under the warn tolerance re-armed the watch, this sent the drift
+    // event tens of times a second and froze the client that logged them.
+    {
+        Bench b;
+        b.send("go 2");
+        b.run(20000);
+        check(b.u.drifts == 0, "arrived and at rest: no drift");
+        b.m.wobble = 360.0 / 4096.0;
+        b.m.push(0.83);
+        b.run(10000);
+        check(b.u.drifts == 1, "jittering across the warn tolerance: ONE drift event, not one per crossing");
+        b.m.push(-0.33);             // back to 0.50: between good and warn
+        b.run(5000);
+        b.m.push(0.33);
+        b.run(2000);
+        check(b.u.drifts == 1, "back between good and warn, however long, the episode stays open");
+        b.m.push(-0.83);             // back on the slot...
+        b.run(DRIFT_REARM_MS / 2);
+        b.m.push(0.83);              // ...but only for half a second
+        b.run(2000);
+        check(b.u.drifts == 1, "half a second back on the slot does not end the episode");
+        b.m.push(-0.83);
+        b.run(DRIFT_REARM_MS + 100);
+        b.m.push(0.83);
+        b.run(2000);
+        check(b.u.drifts == 2, "back on the slot without a break for DRIFT_REARM_MS: the next drift is a new episode");
+        // A new move re-arms at once, with the episode still open. Pushed off
+        // as soon as the verdict is in, before DRIFT_REARM_MS of rest could
+        // have re-armed it anyway.
+        b.send("go 2");
+        b.run(50);
+        for (int i = 0; i < 400 && b.r.motion() != Motion::IDLE; i++) b.run(5);
+        check(b.r.motion() == Motion::IDLE && b.u.drifts == 2, "back on the slot by a move, at rest");
+        b.m.push(0.83);
+        b.run(200);
+        check(b.u.drifts == 3, "a new move re-arms the watch");
     }
 
     // --- the magnet is lost, and comes back ----------------------------------

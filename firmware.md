@@ -665,6 +665,16 @@ was only passable — **redoing the decision that by design belongs to the firmw
 second copy bound to diverge the first time a threshold changes. It uses the same vocabulary
 as the events on purpose: one thing, said in two ways.
 
+**The verdict's number is the event's, not `status`'s.** `err` in `status` is one live
+reading, taken at every pass of the loop; at rest it jitters by a sensor step (0.088°) or
+more. The verdict is judged on the mean of several readings after settling, and that error
+travels only with the event (`! arrived pos= err=`). A driver that says the verdict with the
+`err` of the next `status` contradicts it near the good tolerance: "reached, residual error
+0.34" with a good tolerance of 0.30, "off by 0.22, beyond the good tolerance" for another
+move. The INDI driver takes the number from the event and falls back on `status` only when
+the event did not come. The firmware sends the event before it reads the next command, so it
+always precedes a reply that shows the verdict; the simulator does the same.
+
 `pos` is never a valid slot during a move: that would be a lie while the wheel passes in front
 of the slots, and an Alpaca bridge must be able to translate it into the −1 that ASCOM
 requires (section 11).
@@ -995,8 +1005,14 @@ Lines that arrive **without anyone asking for them**, recognisable by the `!`.
   clutch slips, check first that the wheel's detent was removed (assembly guide, chapter 10). A
   line of its own because an INDI message is cut at 255 characters.
 - `drift` — the wheel moved **at rest**, beyond the `warn` tolerance, with nobody asking. Sent
-  once per episode: it re-arms when the wheel comes back within tolerance or a new move starts,
-  otherwise a drifting wheel would fill the log ten times a second. It is the sign that holding
+  once per episode: it re-arms only when the wheel has been back within the `good` tolerance
+  without a break for `DRIFT_REARM_MS` (1 s, `wheel.h`), or when a new move starts. Re-arming
+  at the first reading back under `warn` was tried and is wrong: a wheel that settles just past
+  `warn` sits on it, its reading jitters by one AS5600 step (0.088°) across the threshold, and
+  every other sample became a new episode — tens of events a second, which froze the client
+  logging them. The band between `good` and `warn` is the hysteresis, the time covers
+  `good` = `warn`; the driver, on its side, logs at most one drift warning a minute whatever the
+  firmware sends (`EVENT_LOG_INTERVAL_S`). It is the sign that holding
   current is needed. Its `pos` is the slot the wheel is on when it is sent: beyond `warn` that
   is `0` (between slots), unless it has drifted all the way onto another one.
 - `sensor` — the magnet is no longer detected. It is serious and must be said when it happens,

@@ -13,7 +13,7 @@ project(indi_wheelly CXX)
 include(GNUInstallDirs)
 
 set(WHEELLY_VERSION_MAJOR 0)
-set(WHEELLY_VERSION_MINOR 1)
+set(WHEELLY_VERSION_MINOR 2)
 
 # The executable's name, in one place: indi_wheelly.xml, the copy proposed to
 # INDI (upstream/to_indi.py), the bench and the panel capture read it from

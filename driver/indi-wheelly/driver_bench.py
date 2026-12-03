@@ -312,9 +312,12 @@ class Bench:
         # session open, recognisable by the error
         # "Local server: bind: Address already in use". With one of their own,
         # the tests run even while the panel is being looked at.
+        # Linux only: indiserver built on macOS has no local socket and no
+        # "-u", and given one it prints its usage and exits.
+        local = ["-u", os.path.join(self.home, "socket")] \
+            if sys.platform.startswith("linux") else []
         self.server = subprocess.Popen(
-            ["indiserver", "-p", str(INDI_PORT),
-             "-u", os.path.join(self.home, "socket"), "-r", "0", str(DRIVER)],
+            ["indiserver", "-p", str(INDI_PORT), *local, "-r", "0", str(DRIVER)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         time.sleep(1.2)
 
